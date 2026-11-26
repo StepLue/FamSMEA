@@ -1,0 +1,90 @@
+-- FamilienApp – Datenbank-Schema (Version 1)
+-- Einmal komplett im Supabase SQL Editor ausführen.
+
+-- ============ Profile ============
+create table if not exists public.profiles (
+  id           uuid primary key references auth.users(id) on delete cascade,
+  name         text not null default '',
+  color        text not null default '#3D7EA6',
+  avatar_url   text,
+  avatar_emoji text,
+  sort         int  not null default 0,
+  created_at   timestamptz not null default now()
+);
+
+-- Neues Konto -> Profil automatisch anlegen
+create or replace function public.handle_new_user()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  insert into public.profiles (id, name)
+  values (new.id, coalesce(new.raw_user_meta_data->>'name', split_part(new.email, '@', 1)))
+  on conflict (id) do nothing;
+  return new;
+end; $$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute function public.handle_new_user();
+
+-- Für Konten, die schon vor dem Schema angelegt wurden
+insert into public.profiles (id, name)
+select id, split_part(email, '@', 1) from auth.users
+on conflict (id) do nothing;
+
+-- ============ To-dos ============
+create table if not exists public.todos (
+  id           uuid primary key default gen_random_uuid(),
+  title        text not null,
+  note         text,
+  assignee     uuid references public.profiles(id) on delete set null,
+  due          date,
+  done         boolean not null default false,
+  done_at      timestamptz,
+  done_by      uuid references public.profiles(id) on delete set null,
+  repeat       text not null default 'none'
+               check (repeat in ('none', 'daily', 'weekly', 'monthly', 'days')),
+  repeat_days  int,
+  rotate       boolean not null default false,
+  last_done_at timestamptz,
+  last_done_by uuid references public.profiles(id) on delete set null,
+  created_by   uuid references public.profiles(id) on delete set null default auth.uid(),
+  created_at   timestamptz not null default now()
+);
+
+-- ============ Rechte (alle dürfen alles) ============
+alter table public.profiles enable row level security;
+alter table public.todos    enable row level security;
+
+drop policy if exists "Familie liest Profile"   on public.profiles;
+drop policy if exists "Eigenes Profil anlegen"  on public.profiles;
+drop policy if exists "Eigenes Profil ändern"   on public.profiles;
+drop policy if exists "Familie: To-dos"         on public.todos;
+
+create policy "Familie liest Profile"  on public.profiles for select to authenticated using (true);
+create policy "Eigenes Profil anlegen" on public.profiles for insert to authenticated with check (id = auth.uid());
+create policy "Eigenes Profil ändern"  on public.profiles for update to authenticated
+  using (id = auth.uid()) with check (id = auth.uid());
+create policy "Familie: To-dos"        on public.todos for all to authenticated using (true) with check (true);
+
+-- ============ Live-Aktualisierung ============
+do $$ begin
+  begin alter publication supabase_realtime add table public.todos;    exception when duplicate_object then null; end;
+  begin alter publication supabase_realtime add table public.profiles; exception when duplicate_object then null; end;
+end $$;
+
+-- ============ Avatar-Fotos ============
+insert into storage.buckets (id, name, public)
+values ('avatars', 'avatars', true)
+on conflict (id) do nothing;
+
+drop policy if exists "Avatare lesen"     on storage.objects;
+drop policy if exists "Avatare hochladen" on storage.objects;
+drop policy if exists "Avatare löschen"   on storage.objects;
+
+create policy "Avatare lesen" on storage.objects for select to authenticated
+  using (bucket_id = 'avatars');
+create policy "Avatare hochladen" on storage.objects for insert to authenticated
+  with check (bucket_id = 'avatars' and (storage.foldername(name))[1] = auth.uid()::text);
+create policy "Avatare löschen" on storage.objects for delete to authenticated
+  using (bucket_id = 'avatars' and (storage.foldername(name))[1] = auth.uid()::text);

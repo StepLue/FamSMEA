@@ -1,0 +1,594 @@
+import { sb, configured } from './supabase-client.js';
+import { todayStr, nextDue, formatDue, bucket, repeatLabel } from './dates.js';
+
+// ---------- Hilfen ----------
+const $ = (sel, el = document) => el.querySelector(sel);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+const COLORS = ['#E07A5F', '#3D7EA6', '#8E6BBF', '#D9A23B', '#3D8B6D', '#D45D8C', '#2A9D8F', '#6C757D', '#C0392B', '#1F2A44'];
+const EMOJIS = ['😀', '😎', '🦊', '🐱', '🐶', '🐼', '🦄', '🐸', '🌻', '⚽', '🎸', '🎺', '📚', '🍕', '🚀', '⭐'];
+const GROUPS = [
+  ['overdue', 'Überfällig'],
+  ['today', 'Heute'],
+  ['week', 'Diese Woche'],
+  ['later', 'Später'],
+  ['nodate', 'Ohne Datum'],
+];
+
+const state = {
+  session: null,
+  me: null,
+  profiles: [],
+  todos: [],
+  filter: 'all',
+  view: 'todos',
+  showDone: false,
+  draft: null,
+  channel: null,
+};
+
+const app = $('#app');
+
+function toast(msg, ms = 2600) {
+  const t = document.createElement('div');
+  t.className = 'toast';
+  t.textContent = msg;
+  document.body.appendChild(t);
+  requestAnimationFrame(() => t.classList.add('show'));
+  setTimeout(() => { t.classList.remove('show'); setTimeout(() => t.remove(), 300); }, ms);
+}
+
+function fail(err) {
+  console.error(err);
+  toast('Fehler: ' + (err?.message || err));
+}
+
+const profileById = (id) => state.profiles.find((p) => p.id === id) || null;
+
+function textOn(hex) {
+  const h = (hex || '#888888').replace('#', '');
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(h.substr(i, 2), 16) / 255)
+    .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  const L = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return L > 0.4 ? '#1F2A44' : '#FFFFFF';
+}
+
+function avatar(p, size = 'md') {
+  if (!p) {
+    return `<span class="avatar ${size} family" title="Familie" aria-label="Familie">🏠</span>`;
+  }
+  const color = p.color || '#888888';
+  const name = esc(p.name || '?');
+  if (p.avatar_url) {
+    return `<span class="avatar ${size}" style="--c:${esc(color)}" title="${name}"><img src="${esc(p.avatar_url)}" alt="${name}"></span>`;
+  }
+  if (p.avatar_emoji) {
+    return `<span class="avatar ${size} emoji" style="--c:${esc(color)}" title="${name}" aria-label="${name}">${esc(p.avatar_emoji)}</span>`;
+  }
+  const initial = esc((p.name || '?').trim().charAt(0).toUpperCase() || '?');
+  return `<span class="avatar ${size}" style="--c:${esc(color)};color:${textOn(color)}" title="${name}" aria-label="${name}">${initial}</span>`;
+}
+
+const sortedProfiles = () =>
+  [...state.profiles].sort((a, b) => (a.sort - b.sort) || (a.name || '').localeCompare(b.name || '', 'de'));
+
+// ---------- Start ----------
+async function init() {
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if (!configured) {
+    app.innerHTML = `<div class="center-card"><h1>FamilienApp</h1>
+      <p>Noch nicht eingerichtet: Bitte in <b>config.js</b> die Supabase-Adresse und den Schlüssel eintragen.</p></div>`;
+    return;
+  }
+  const { data } = await sb.auth.getSession();
+  state.session = data.session;
+  sb.auth.onAuthStateChange((_event, session) => {
+    const before = state.session?.user?.id;
+    state.session = session;
+    if (before !== session?.user?.id) start();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && state.session) loadAll().then(render).catch(fail);
+  });
+  start();
+}
+
+async function start() {
+  if (!state.session) {
+    state.channel?.unsubscribe();
+    state.channel = null;
+    renderLogin();
+    return;
+  }
+  app.innerHTML = '<div class="center-card"><p>Lade …</p></div>';
+  try {
+    await loadAll();
+    subscribe();
+    render();
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function loadAll() {
+  const uid = state.session.user.id;
+  const [p, t] = await Promise.all([
+    sb.from('profiles').select('*'),
+    sb.from('todos').select('*').order('created_at'),
+  ]);
+  if (p.error) throw p.error;
+  if (t.error) throw t.error;
+  state.profiles = p.data;
+  state.todos = t.data;
+  state.me = profileById(uid);
+  if (!state.me) {
+    const name = (state.session.user.email || '').split('@')[0];
+    const { data, error } = await sb.from('profiles').insert({ id: uid, name }).select().single();
+    if (error) throw error;
+    state.profiles.push(data);
+    state.me = data;
+  }
+  // Erledigte (nicht wiederkehrende) Aufgaben nach 30 Tagen aufräumen
+  const cutoff = new Date(Date.now() - 30 * 86400000).toISOString();
+  const old = state.todos.filter((x) => x.done && x.done_at && x.done_at < cutoff);
+  if (old.length) {
+    state.todos = state.todos.filter((x) => !old.includes(x));
+    sb.from('todos').delete().in('id', old.map((x) => x.id)).then(() => {});
+  }
+}
+
+function subscribe() {
+  state.channel?.unsubscribe();
+  state.channel = sb.channel('familie')
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'todos' }, (pl) => {
+      applyChange(state.todos, pl);
+      if (state.view === 'todos') render();
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, (pl) => {
+      applyChange(state.profiles, pl);
+      state.me = profileById(state.session.user.id) || state.me;
+      if (state.view !== 'profile') render();
+    })
+    .subscribe();
+}
+
+function applyChange(list, pl) {
+  if (pl.eventType === 'DELETE') {
+    const i = list.findIndex((x) => x.id === pl.old.id);
+    if (i >= 0) list.splice(i, 1);
+    return;
+  }
+  const i = list.findIndex((x) => x.id === pl.new.id);
+  if (i >= 0) list[i] = pl.new; else list.push(pl.new);
+}
+
+// ---------- Login ----------
+function renderLogin() {
+  app.innerHTML = `
+    <form class="center-card login" id="login">
+      <div class="logo">🏠</div>
+      <h1>FamilienApp</h1>
+      <label>E-Mail<input type="email" name="email" autocomplete="username" required></label>
+      <label>Passwort<input type="password" name="password" autocomplete="current-password" required></label>
+      <button class="primary" type="submit">Anmelden</button>
+      <p class="error" id="login-error"></p>
+    </form>`;
+  $('#login').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const btn = e.target.querySelector('button');
+    btn.disabled = true;
+    const { error } = await sb.auth.signInWithPassword({
+      email: String(f.get('email')).trim(),
+      password: String(f.get('password')),
+    });
+    btn.disabled = false;
+    if (error) {
+      $('#login-error').textContent = /invalid/i.test(error.message)
+        ? 'E-Mail oder Passwort stimmt nicht.' : error.message;
+    }
+  });
+}
+
+// ---------- Rahmen ----------
+function render() {
+  if (!state.session || !state.me) return;
+  const main = state.view === 'profile' ? profileHTML() : todosHTML();
+  const title = state.view === 'profile' ? 'Mein Profil' : 'To-dos';
+  app.innerHTML = `
+    <header class="topbar">
+      <h1>${title}</h1>
+      <button class="icon-btn" data-act="nav" data-view="profile" aria-label="Mein Profil">${avatar(state.me, 'sm')}</button>
+    </header>
+    <main class="content">${main}</main>
+    ${state.view === 'todos' ? '<button class="fab" data-act="new" aria-label="Neue Aufgabe">+</button>' : ''}
+    <nav class="tabbar">
+      ${tab('todos', '✓', 'To-dos')}
+      ${tab('calendar', '📅', 'Kalender', true)}
+      ${tab('food', '🍽', 'Essen', true)}
+      ${tab('board', '📌', 'Pinnwand', true)}
+      ${tab('profile', '👤', 'Profil')}
+    </nav>`;
+  if (state.view === 'profile') bindProfile();
+}
+
+function tab(view, icon, label, soon = false) {
+  const active = state.view === view ? ' active' : '';
+  return `<button class="tab${active}${soon ? ' soon' : ''}" data-act="nav" data-view="${view}" ${soon ? 'data-soon="1"' : ''}>
+    <span class="ti">${icon}</span><span>${label}</span></button>`;
+}
+
+// ---------- To-dos ----------
+function todosHTML() {
+  const today = todayStr();
+  const list = state.todos.filter((t) => state.filter === 'all' || t.assignee === state.filter);
+  const chips = [`<button class="chip${state.filter === 'all' ? ' active' : ''}" data-act="filter" data-id="all">Alle</button>`]
+    .concat(sortedProfiles().map((p) =>
+      `<button class="chip${state.filter === p.id ? ' active' : ''}" data-act="filter" data-id="${p.id}" style="--c:${esc(p.color)}">
+        ${avatar(p, 'xs')}<span>${esc(p.name)}</span></button>`)).join('');
+
+  const byGroup = {};
+  for (const t of list) (byGroup[bucket(t, today)] ||= []).push(t);
+  const sortFn = (a, b) => (a.due || '9999').localeCompare(b.due || '9999') || a.created_at.localeCompare(b.created_at);
+
+  let html = `<div class="chips">${chips}</div>`;
+  let open = 0;
+  for (const [key, label] of GROUPS) {
+    const items = (byGroup[key] || []).sort(sortFn);
+    if (!items.length) continue;
+    open += items.length;
+    html += `<section class="group ${key}"><h2>${label} <span class="count">${items.length}</span></h2>
+      <ul class="todos">${items.map((t) => todoItem(t, today)).join('')}</ul></section>`;
+  }
+  if (!open) {
+    html += `<div class="empty"><div class="big">🎉</div><p>Nichts zu tun${state.filter === 'all' ? '' : ' für ' + esc(profileById(state.filter)?.name)}.</p>
+      <p class="muted">Mit + legst du eine neue Aufgabe an.</p></div>`;
+  }
+  const done = (byGroup.done || []).sort((a, b) => (b.done_at || '').localeCompare(a.done_at || ''));
+  if (done.length) {
+    html += `<section class="group done"><button class="toggle-done" data-act="toggle-done">
+      ${state.showDone ? '▾' : '▸'} Erledigt <span class="count">${done.length}</span></button>
+      ${state.showDone ? `<ul class="todos">${done.map((t) => todoItem(t, today)).join('')}</ul>` : ''}</section>`;
+  }
+  return html;
+}
+
+function todoItem(t, today) {
+  const who = profileById(t.assignee);
+  const meta = [];
+  if (t.due && !t.done) meta.push(`<span class="due ${bucket(t, today)}">${formatDue(t.due, today)}</span>`);
+  if (t.repeat !== 'none') meta.push(`<span>↻ ${repeatLabel(t.repeat, t.repeat_days)}${t.rotate ? ' · reihum' : ''}</span>`);
+  if (t.done) {
+    const by = profileById(t.done_by);
+    meta.push(`<span>erledigt${by ? ' von ' + esc(by.name) : ''}</span>`);
+  }
+  if (t.note) meta.push('<span title="Notiz">📝</span>');
+  const color = who?.color || '#9AA3B2';
+  return `<li class="todo${t.done ? ' is-done' : ''}" data-id="${t.id}" style="--c:${esc(color)}">
+    <button class="check" data-act="toggle" aria-label="${t.done ? 'Wieder öffnen' : 'Erledigt'}">${t.done ? '✓' : ''}</button>
+    <div class="body" data-act="edit">
+      <div class="title">${esc(t.title)}</div>
+      ${meta.length ? `<div class="meta">${meta.join('')}</div>` : ''}
+    </div>
+    <div data-act="edit">${avatar(who, 'sm')}</div>
+  </li>`;
+}
+
+async function toggleTodo(id, li) {
+  const t = state.todos.find((x) => x.id === id);
+  if (!t) return;
+  const now = new Date().toISOString();
+  let patch;
+  let msg = '';
+  if (!t.done && t.repeat !== 'none') {
+    const due = nextDue(t.due, t.repeat, t.repeat_days);
+    let assignee = t.assignee;
+    if (t.rotate) {
+      const people = sortedProfiles();
+      const i = people.findIndex((p) => p.id === t.assignee);
+      assignee = people[(i + 1) % people.length]?.id ?? t.assignee;
+    }
+    patch = { due, assignee, last_done_at: now, last_done_by: state.me.id };
+    const next = profileById(assignee);
+    msg = `Erledigt ✓ Nächstes Mal: ${formatDue(due)}${t.rotate && next ? ' · ' + next.name : ''}`;
+  } else if (!t.done) {
+    patch = { done: true, done_at: now, done_by: state.me.id };
+    msg = 'Erledigt ✓';
+  } else {
+    patch = { done: false, done_at: null, done_by: null };
+  }
+  li?.classList.add('checking');
+  const backup = { ...t };
+  setTimeout(async () => {
+    Object.assign(t, patch);
+    render();
+    if (msg) toast(msg);
+    const { error } = await sb.from('todos').update(patch).eq('id', id);
+    if (error) { Object.assign(t, backup); render(); fail(error); }
+  }, li ? 250 : 0);
+}
+
+// ---------- Formular (Sheet) ----------
+function openSheet(todo) {
+  const isNew = !todo;
+  const t = todo || {
+    title: '', note: '',
+    assignee: state.filter !== 'all' ? state.filter : state.me.id,
+    due: '', repeat: 'none', repeat_days: 3, rotate: false,
+  };
+  const today = todayStr();
+  const people = sortedProfiles();
+  const sheet = document.createElement('div');
+  sheet.className = 'sheet-backdrop';
+  sheet.innerHTML = `
+    <form class="sheet" novalidate>
+      <div class="grip"></div>
+      <h2>${isNew ? 'Neue Aufgabe' : 'Aufgabe bearbeiten'}</h2>
+      <input class="big-input" name="title" placeholder="Was ist zu tun?" value="${esc(t.title)}" maxlength="200" required>
+      <textarea name="note" placeholder="Notiz (optional)" rows="2">${esc(t.note || '')}</textarea>
+
+      <div class="field-label">Für wen?</div>
+      <div class="people">
+        ${people.map((p) => `<label class="person"><input type="radio" name="assignee" value="${p.id}" ${t.assignee === p.id ? 'checked' : ''}>
+          ${avatar(p, 'md')}<span>${esc(p.name)}</span></label>`).join('')}
+        <label class="person"><input type="radio" name="assignee" value="" ${!t.assignee ? 'checked' : ''}>
+          ${avatar(null, 'md')}<span>Alle</span></label>
+      </div>
+
+      <div class="field-label">Wann?</div>
+      <div class="row">
+        <input type="date" name="due" value="${esc(t.due || '')}">
+        <button type="button" class="pill" data-due="${today}">Heute</button>
+        <button type="button" class="pill" data-due="${nextDue(today, 'daily')}">Morgen</button>
+        <button type="button" class="pill" data-due="">Kein Datum</button>
+      </div>
+
+      <div class="field-label">Wiederholen</div>
+      <div class="row">
+        <select name="repeat">
+          ${[['none', 'Nie'], ['daily', 'Täglich'], ['weekly', 'Wöchentlich'], ['days', 'Alle X Tage'], ['monthly', 'Monatlich']]
+            .map(([v, l]) => `<option value="${v}" ${t.repeat === v ? 'selected' : ''}>${l}</option>`).join('')}
+        </select>
+        <label class="days ${t.repeat === 'days' ? '' : 'hidden'}">alle <input type="number" name="repeat_days" min="1" max="365" value="${Number(t.repeat_days) || 3}"> Tage</label>
+      </div>
+      <label class="switch ${t.repeat === 'none' ? 'hidden' : ''}">
+        <input type="checkbox" name="rotate" ${t.rotate ? 'checked' : ''}>
+        <span>Reihum: nach dem Erledigen ist die nächste Person dran</span>
+      </label>
+
+      <div class="actions">
+        ${isNew ? '' : '<button type="button" class="danger" data-act="delete">Löschen</button>'}
+        <span class="spacer"></span>
+        <button type="button" class="ghost" data-act="cancel">Abbrechen</button>
+        <button type="submit" class="primary">Speichern</button>
+      </div>
+    </form>`;
+  document.body.appendChild(sheet);
+  requestAnimationFrame(() => sheet.classList.add('open'));
+  const form = $('form', sheet);
+  if (isNew) setTimeout(() => form.elements.title.focus(), 200);
+
+  const close = () => { sheet.classList.remove('open'); setTimeout(() => sheet.remove(), 250); };
+  sheet.addEventListener('click', async (e) => {
+    if (e.target === sheet) return close();
+    const dueBtn = e.target.closest('[data-due]');
+    if (dueBtn) { form.elements.due.value = dueBtn.dataset.due; return; }
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (act === 'cancel') close();
+    if (act === 'delete') {
+      if (!confirm('Aufgabe wirklich löschen?')) return;
+      const { error } = await sb.from('todos').delete().eq('id', todo.id);
+      if (error) return fail(error);
+      state.todos = state.todos.filter((x) => x.id !== todo.id);
+      close(); render(); toast('Gelöscht');
+    }
+  });
+  form.elements.repeat.addEventListener('change', () => {
+    $('.days', form).classList.toggle('hidden', form.elements.repeat.value !== 'days');
+    $('.switch', form).classList.toggle('hidden', form.elements.repeat.value === 'none');
+  });
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const title = form.elements.title.value.trim();
+    if (!title) { form.elements.title.focus(); form.elements.title.classList.add('invalid'); return; }
+    const repeat = form.elements.repeat.value;
+    const data = {
+      title,
+      note: form.elements.note.value.trim() || null,
+      assignee: form.elements.assignee.value || null,
+      due: form.elements.due.value || (repeat !== 'none' ? today : null),
+      repeat,
+      repeat_days: repeat === 'days' ? Math.max(1, Number(form.elements.repeat_days.value) || 1) : null,
+      rotate: repeat !== 'none' && form.elements.rotate.checked,
+    };
+    const btn = form.querySelector('[type=submit]');
+    btn.disabled = true;
+    const res = isNew
+      ? await sb.from('todos').insert(data).select().single()
+      : await sb.from('todos').update(data).eq('id', todo.id).select().single();
+    btn.disabled = false;
+    if (res.error) return fail(res.error);
+    applyChange(state.todos, { eventType: 'UPDATE', new: res.data });
+    close(); render();
+  });
+}
+
+// ---------- Profil ----------
+function profileHTML() {
+  const d = state.draft || (state.draft = { ...state.me });
+  return `
+    <div class="profile">
+      <div class="preview">${avatar(d, 'xl')}</div>
+      <label class="field-label" for="p-name">Name</label>
+      <input id="p-name" class="big-input" value="${esc(d.name)}" maxlength="40">
+
+      <div class="field-label">Meine Farbe</div>
+      <div class="swatches">
+        ${COLORS.map((c) => `<button class="swatch${d.color?.toLowerCase() === c.toLowerCase() ? ' active' : ''}" data-color="${c}" style="--c:${c}" aria-label="Farbe ${c}"></button>`).join('')}
+        <label class="swatch custom" title="Eigene Farbe" style="--c:${esc(d.color)}"><input type="color" id="p-color" value="${esc(d.color)}"><span>+</span></label>
+      </div>
+
+      <div class="field-label">Mein Avatar</div>
+      <div class="emojis">
+        <button class="emoji-btn${!d.avatar_url && !d.avatar_emoji ? ' active' : ''}" data-emoji="" title="Anfangsbuchstabe">${esc((d.name || '?').charAt(0).toUpperCase())}</button>
+        ${EMOJIS.map((e) => `<button class="emoji-btn${!d.avatar_url && d.avatar_emoji === e ? ' active' : ''}" data-emoji="${e}">${e}</button>`).join('')}
+      </div>
+      <div class="row">
+        <button class="ghost" id="p-photo-btn">📷 Foto wählen</button>
+        <input type="file" id="p-file" accept="image/*" hidden>
+      </div>
+
+      <button class="primary wide" id="p-save">Speichern</button>
+
+      <details class="box">
+        <summary>Passwort ändern</summary>
+        <input type="password" id="p-pass" placeholder="Neues Passwort (mind. 6 Zeichen)" autocomplete="new-password">
+        <button class="ghost" id="p-pass-btn">Passwort speichern</button>
+      </details>
+
+      <details class="box">
+        <summary>App auf dem Handy installieren</summary>
+        <p><b>Android (Chrome):</b> Menü ⋮ → „App installieren“ bzw. „Zum Startbildschirm hinzufügen“.</p>
+        <p><b>iPhone (Safari):</b> Teilen-Symbol → „Zum Home-Bildschirm“.</p>
+      </details>
+
+      <div class="field-label">Familie</div>
+      <ul class="family-list">
+        ${sortedProfiles().map((p) => `<li>${avatar(p, 'sm')}<span>${esc(p.name)}</span></li>`).join('')}
+      </ul>
+
+      <button class="ghost wide" id="p-logout">Abmelden</button>
+      <p class="muted small center">FamilienApp · Version 1</p>
+    </div>`;
+}
+
+function refreshPreview() {
+  const d = state.draft;
+  $('.preview').innerHTML = avatar(d.photoPreview ? { ...d, avatar_url: d.photoPreview } : d, 'xl');
+  document.querySelectorAll('.swatch[data-color]').forEach((b) =>
+    b.classList.toggle('active', b.dataset.color.toLowerCase() === (d.color || '').toLowerCase()));
+  $('.swatch.custom').style.setProperty('--c', d.color);
+  document.querySelectorAll('.emoji-btn').forEach((b) =>
+    b.classList.toggle('active', !d.avatar_url && !d.photoPreview && (b.dataset.emoji || null) === (d.avatar_emoji || null)));
+}
+
+function bindProfile() {
+  const d = state.draft;
+  $('#p-name').addEventListener('input', (e) => { d.name = e.target.value; refreshPreview(); });
+  $('#p-color').addEventListener('input', (e) => { d.color = e.target.value; refreshPreview(); });
+  document.querySelectorAll('.swatch[data-color]').forEach((b) =>
+    b.addEventListener('click', () => { d.color = b.dataset.color; refreshPreview(); }));
+  document.querySelectorAll('.emoji-btn').forEach((b) =>
+    b.addEventListener('click', () => {
+      d.avatar_emoji = b.dataset.emoji || null;
+      d.avatar_url = null; d.photoBlob = null; d.photoPreview = null;
+      refreshPreview();
+    }));
+  $('#p-photo-btn').addEventListener('click', () => $('#p-file').click());
+  $('#p-file').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      d.photoBlob = await squareImage(file, 320);
+      d.photoPreview = URL.createObjectURL(d.photoBlob);
+      d.avatar_emoji = null;
+      refreshPreview();
+    } catch (err) { fail('Bild konnte nicht gelesen werden'); }
+  });
+  $('#p-save').addEventListener('click', saveProfile);
+  $('#p-pass-btn').addEventListener('click', async () => {
+    const pw = $('#p-pass').value;
+    if (pw.length < 6) return toast('Mindestens 6 Zeichen');
+    const { error } = await sb.auth.updateUser({ password: pw });
+    if (error) return fail(error);
+    $('#p-pass').value = '';
+    toast('Passwort geändert ✓');
+  });
+  $('#p-logout').addEventListener('click', () => sb.auth.signOut());
+}
+
+async function saveProfile() {
+  const d = state.draft;
+  const me = state.me;
+  const btn = $('#p-save');
+  btn.disabled = true;
+  try {
+    let avatar_url = d.avatar_url || null;
+    if (d.photoBlob) {
+      const path = `${me.id}/avatar-${Date.now()}.jpg`;
+      const up = await sb.storage.from('avatars').upload(path, d.photoBlob, { contentType: 'image/jpeg' });
+      if (up.error) throw up.error;
+      avatar_url = sb.storage.from('avatars').getPublicUrl(path).data.publicUrl;
+    }
+    const patch = {
+      name: (d.name || '').trim() || me.name,
+      color: d.color,
+      avatar_emoji: avatar_url ? null : (d.avatar_emoji || null),
+      avatar_url,
+    };
+    const { data, error } = await sb.from('profiles').update(patch).eq('id', me.id).select().single();
+    if (error) throw error;
+    // altes Foto entfernen
+    if (me.avatar_url && me.avatar_url !== avatar_url) {
+      const old = me.avatar_url.split('/avatars/')[1];
+      if (old) sb.storage.from('avatars').remove([decodeURIComponent(old)]).then(() => {});
+    }
+    applyChange(state.profiles, { eventType: 'UPDATE', new: data });
+    state.me = data;
+    state.draft = null;
+    render();
+    toast('Profil gespeichert ✓');
+  } catch (err) {
+    fail(err);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function squareImage(file, size) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const s = Math.min(img.naturalWidth, img.naturalHeight);
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = size;
+      canvas.getContext('2d').drawImage(img,
+        (img.naturalWidth - s) / 2, (img.naturalHeight - s) / 2, s, s, 0, 0, size, size);
+      URL.revokeObjectURL(url);
+      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('toBlob'))), 'image/jpeg', 0.85);
+    };
+    img.onerror = reject;
+    img.src = url;
+  });
+}
+
+// ---------- Klicks ----------
+app.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-act]');
+  if (!el) return;
+  const act = el.dataset.act;
+  const li = el.closest('.todo');
+  if (act === 'nav') {
+    if (el.dataset.soon) return toast('Kommt in der nächsten Version 🙂');
+    state.view = el.dataset.view;
+    state.draft = null;
+    render();
+    window.scrollTo(0, 0);
+  } else if (act === 'filter') {
+    state.filter = el.dataset.id;
+    render();
+  } else if (act === 'toggle') {
+    toggleTodo(li.dataset.id, li);
+  } else if (act === 'edit') {
+    openSheet(state.todos.find((x) => x.id === li.dataset.id));
+  } else if (act === 'new') {
+    openSheet(null);
+  } else if (act === 'toggle-done') {
+    state.showDone = !state.showDone;
+    render();
+  }
+});
+
+init();
