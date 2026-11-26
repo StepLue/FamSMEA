@@ -94,6 +94,7 @@ button { cursor: pointer; border: none; background: none; padding: 0; }
   padding: 10px 18px calc(18px + var(--safe-b)); transform: translateY(100%); transition: transform .25s ease-out;
   display: flex; flex-direction: column; gap: 10px; }
 .sheet-backdrop.open .sheet { transform: none; }
+.sheet > * { flex-shrink: 0; }
 .grip { width: 44px; height: 5px; border-radius: 3px; background: #D8CFC1; margin: 0 auto 6px; }
 .sheet h2 { font-size: 22px; }
 
@@ -110,7 +111,7 @@ textarea { resize: vertical; }
 .days { display: flex; align-items: center; gap: 6px; }
 .days input { width: 76px; }
 
-.people { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; }
+.people { display: flex; gap: 10px; overflow-x: auto; padding: 6px 4px; }
 .person { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 13px; font-weight: 600; min-width: 62px; cursor: pointer; }
 .person input { position: absolute; opacity: 0; pointer-events: none; }
 .person .avatar { opacity: .45; transition: opacity .15s, transform .15s; }
@@ -163,3 +164,50 @@ textarea { resize: vertical; }
 @media (min-width: 700px) {
   .sheet { border-radius: 24px; margin-bottom: 40px; }
 }
+
+/* ---------- Kalender (Version 2) ---------- */
+.cal-head { display: flex; align-items: center; gap: 6px; margin: 4px 0 10px; }
+.cal-head h2 { font-size: 22px; min-width: 150px; text-align: center; }
+.nav-btn { width: 40px; height: 40px; border-radius: 50%; background: var(--card); border: 2px solid var(--line); font-size: 24px; line-height: 1; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; background: var(--card); border-radius: var(--radius);
+  padding: 8px; box-shadow: 0 1px 2px rgba(31, 42, 68, .06); }
+.cal-grid .wd { text-align: center; font-size: 12px; font-weight: 700; color: var(--muted); padding: 2px 0 6px; }
+.cal-day { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 0 5px; border-radius: 12px; min-height: 46px; }
+.cal-day .num { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 50%; font-weight: 600; font-size: 15px; }
+.cal-day.other { opacity: .35; }
+.cal-day.today .num { background: var(--accent-dark); color: #fff; }
+.cal-day.sel { background: #F4EEE4; }
+.cal-day.sel .num { box-shadow: inset 0 0 0 2px var(--ink); }
+.cal-day.today.sel .num { box-shadow: 0 0 0 2px var(--ink); }
+.dots { display: flex; gap: 3px; height: 6px; }
+.dot { --c: var(--ink); width: 6px; height: 6px; border-radius: 50%; background: var(--c); }
+
+.agenda { margin-top: 14px; }
+.agenda .day h3 { font-family: 'Nunito Sans', sans-serif; font-size: 15px; font-weight: 700; color: var(--muted); margin: 14px 0 8px 4px; }
+.agenda .day.sel h3 { color: var(--ink); font-size: 17px; }
+.agenda-sub { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 22px 0 0 4px;
+  font-family: 'Nunito Sans', sans-serif; font-weight: 700; }
+.agenda .none { margin: 0 0 0 4px; font-size: 15px; }
+.events { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.ev { --c: var(--ink); display: flex; align-items: center; gap: 12px; background: var(--card); border-radius: var(--radius);
+  padding: 12px 12px 12px 14px; border-left: 6px solid var(--c); box-shadow: 0 1px 2px rgba(31, 42, 68, .06); cursor: pointer; }
+.ev-time { width: 46px; flex: none; font-weight: 700; font-size: 15px; line-height: 1.25; text-align: center; }
+.ev-time .muted { font-weight: 600; font-size: 13px; }
+.ev.bday .ev-time { font-size: 24px; }
+.ev.bday { background: #FDF0F5; }
+.ev-body { flex: 1; min-width: 0; }
+.ev-body .title { font-weight: 600; overflow-wrap: anywhere; }
+.ev-body .meta { font-size: 14px; color: var(--muted); margin-top: 2px; overflow-wrap: anywhere; }
+.faces { display: flex; flex: none; }
+.faces .avatar { box-shadow: 0 0 0 2px var(--card); }
+.faces .avatar + .avatar { margin-left: -6px; }
+
+.seg { display: flex; background: #EDE6DA; border-radius: 14px; padding: 4px; gap: 4px; }
+.seg button { flex: 1; padding: 9px; border-radius: 10px; font-weight: 700; color: var(--muted); }
+.seg button.on { background: var(--card); color: var(--ink); box-shadow: 0 1px 3px rgba(31, 42, 68, .12); }
+.switch.inline { align-items: center; flex: none; }
+.time { display: flex; align-items: center; gap: 8px; font-weight: 600; color: var(--muted); flex: 1 1 140px; }
+.time input { flex: 1; width: auto; }
+input[type=time], input[name=location] {
+  width: 100%; padding: 12px 14px; border-radius: 14px; border: 2px solid var(--line); background: var(--card); outline: none; }
+.person input[type=checkbox]:checked + .avatar { opacity: 1; transform: scale(1.08); box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--c, var(--ink)); }

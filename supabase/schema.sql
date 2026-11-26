@@ -52,6 +52,11 @@ create table if not exists public.todos (
   created_at   timestamptz not null default now()
 );
 
+-- ============ Zugriff für angemeldete Nutzer ============
+grant usage on schema public to authenticated;
+grant select, insert, update on public.profiles to authenticated;
+grant select, insert, update, delete on public.todos to authenticated;
+
 -- ============ Rechte (alle dürfen alles) ============
 alter table public.profiles enable row level security;
 alter table public.todos    enable row level security;
@@ -88,3 +93,48 @@ create policy "Avatare hochladen" on storage.objects for insert to authenticated
   with check (bucket_id = 'avatars' and (storage.foldername(name))[1] = auth.uid()::text);
 create policy "Avatare löschen" on storage.objects for delete to authenticated
   using (bucket_id = 'avatars' and (storage.foldername(name))[1] = auth.uid()::text);
+
+-- ============ Version 2: Termine und Geburtstage ============
+
+create table if not exists public.events (
+  id            uuid primary key default gen_random_uuid(),
+  title         text not null,
+  start_date    date not null,
+  start_time    time,
+  end_time      time,
+  location      text,
+  note          text,
+  participants  uuid[] not null default '{}',
+  repeat        text not null default 'none'
+                check (repeat in ('none', 'weekly', 'biweekly', 'monthly', 'yearly')),
+  repeat_until  date,
+  created_by    uuid references public.profiles(id) on delete set null default auth.uid(),
+  created_at    timestamptz not null default now()
+);
+
+create table if not exists public.birthdays (
+  id          uuid primary key default gen_random_uuid(),
+  name        text not null,
+  day         int not null check (day between 1 and 31),
+  month       int not null check (month between 1 and 12),
+  year        int,
+  note        text,
+  created_by  uuid references public.profiles(id) on delete set null default auth.uid(),
+  created_at  timestamptz not null default now()
+);
+
+grant select, insert, update, delete on public.events    to authenticated;
+grant select, insert, update, delete on public.birthdays to authenticated;
+
+alter table public.events    enable row level security;
+alter table public.birthdays enable row level security;
+
+drop policy if exists "Familie: Termine"     on public.events;
+drop policy if exists "Familie: Geburtstage" on public.birthdays;
+create policy "Familie: Termine"     on public.events    for all to authenticated using (true) with check (true);
+create policy "Familie: Geburtstage" on public.birthdays for all to authenticated using (true) with check (true);
+
+do $$ begin
+  begin alter publication supabase_realtime add table public.events;    exception when duplicate_object then null; end;
+  begin alter publication supabase_realtime add table public.birthdays; exception when duplicate_object then null; end;
+end $$;

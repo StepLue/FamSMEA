@@ -18,6 +18,24 @@
 </head>
 <body>
   <div id="app"></div>
+  <script>
+    // Zeigt Startfehler an, statt einen leeren Bildschirm
+    function zeigeFehler(m) {
+      var a = document.getElementById('app');
+      if (!a || a.innerHTML.trim()) return;
+      a.innerHTML = '<div class="center-card"><h1>FamilienApp</h1><p class="error">Die App konnte nicht starten:</p>' +
+        '<pre style="white-space:pre-wrap;font-size:14px">' + String(m).replace(/</g, '&lt;') + '</pre></div>';
+    }
+    window.addEventListener('error', function (e) {
+      zeigeFehler((e.message || 'Fehler') + (e.filename ? ' (' + e.filename.split('/').pop() + ', Zeile ' + e.lineno + ')' : ''));
+    });
+    window.addEventListener('unhandledrejection', function (e) {
+      zeigeFehler((e.reason && e.reason.message) || e.reason);
+    });
+    setTimeout(function () {
+      zeigeFehler('Keine Antwort nach 8 Sekunden.\nHäufigste Ursachen:\n• Tippfehler in config.js (Anführungszeichen, Komma, Semikolon)\n• Dateien liegen auf GitHub in einem Unterordner statt direkt im Repository');
+    }, 8000);
+  </script>
   <script type="module" src="app.js"></script>
 </body>
 </html>

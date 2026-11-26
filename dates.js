@@ -85,3 +85,69 @@ export function repeatLabel(repeat, days) {
     default: return '';
   }
 }
+
+// ---------- Kalender (Version 2) ----------
+const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+export { MONTHS };
+
+export function monthTitle(y, m) {
+  return `${MONTHS[m]} ${y}`;
+}
+
+export function formatLong(s, today = todayStr()) {
+  const d = parse(s);
+  const base = `${WEEKDAYS[d.getDay()]}, ${d.getDate()}. ${MONTHS[d.getMonth()]}`;
+  const diff = diffDays(s, today);
+  if (diff === 0) return `Heute · ${base}`;
+  if (diff === 1) return `Morgen · ${base}`;
+  return base;
+}
+
+// 42 Tage (6 Wochen), Woche beginnt am Montag
+export function monthGrid(y, m) {
+  const offset = (new Date(y, m, 1).getDay() + 6) % 7;
+  return Array.from({ length: 42 }, (_, i) => toStr(new Date(y, m, 1 - offset + i)));
+}
+
+// Alle Tage im Bereich [from, to], an denen ein (wiederkehrender) Termin stattfindet
+export function occurrences(ev, from, to) {
+  const s = ev.start_date;
+  const until = ev.repeat_until && ev.repeat_until < to ? ev.repeat_until : to;
+  if (!ev.repeat || ev.repeat === 'none') return s >= from && s <= to ? [s] : [];
+  const out = [];
+  if (ev.repeat === 'weekly' || ev.repeat === 'biweekly') {
+    const stepD = ev.repeat === 'weekly' ? 7 : 14;
+    let cur = s;
+    if (cur < from) cur = addDays(s, Math.ceil(diffDays(from, s) / stepD) * stepD);
+    while (cur <= until) { out.push(cur); cur = addDays(cur, stepD); }
+    return out;
+  }
+  const stepM = ev.repeat === 'yearly' ? 12 : 1;
+  const sd = parse(s);
+  const fd = parse(from);
+  const monthsToFrom = (fd.getFullYear() - sd.getFullYear()) * 12 + (fd.getMonth() - sd.getMonth());
+  let k = Math.max(0, Math.floor((monthsToFrom - 1) / stepM));
+  for (let guard = 0; guard < 1000; guard++, k++) {
+    const cur = addMonths(s, k * stepM);
+    if (cur > until) break;
+    if (cur >= from) out.push(cur);
+  }
+  return out;
+}
+
+const isLeap = (y) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+
+export function birthdayOccurrences(b, from, to) {
+  const out = [];
+  const y0 = parse(from).getFullYear();
+  const y1 = parse(to).getFullYear();
+  for (let y = y0; y <= y1; y++) {
+    let day = b.day;
+    if (b.month === 2 && b.day === 29 && !isLeap(y)) day = 28;
+    const date = `${y}-${pad(b.month)}-${pad(day)}`;
+    if (date >= from && date <= to) out.push({ date, age: b.year ? y - b.year : null });
+  }
+  return out;
+}
+
+export const timeShort = (t) => (t ? String(t).slice(0, 5) : '');

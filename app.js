@@ -1,5 +1,6 @@
 import { sb, configured } from './supabase-client.js';
 import { todayStr, nextDue, formatDue, bucket, repeatLabel } from './dates.js';
+import * as cal from './calendar.js';
 
 // ---------- Hilfen ----------
 const $ = (sel, el = document) => el.querySelector(sel);
@@ -21,6 +22,10 @@ const state = {
   me: null,
   profiles: [],
   todos: [],
+  events: [],
+  birthdays: [],
+  cal: null,
+  calMissing: false,
   filter: 'all',
   view: 'todos',
   showDone: false,
@@ -121,6 +126,15 @@ async function loadAll() {
   if (t.error) throw t.error;
   state.profiles = p.data;
   state.todos = t.data;
+  // Version 2: Termine und Geburtstage (Tabellen evtl. noch nicht angelegt)
+  const [ev, bd] = await Promise.all([
+    sb.from('events').select('*'),
+    sb.from('birthdays').select('*'),
+  ]);
+  state.calMissing = !!(ev.error || bd.error);
+  if (state.calMissing) console.warn('Kalender-Tabellen fehlen', ev.error || bd.error);
+  state.events = ev.data || [];
+  state.birthdays = bd.data || [];
   state.me = profileById(uid);
   if (!state.me) {
     const name = (state.session.user.email || '').split('@')[0];
@@ -144,6 +158,14 @@ function subscribe() {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'todos' }, (pl) => {
       applyChange(state.todos, pl);
       if (state.view === 'todos') render();
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'events' }, (pl) => {
+      applyChange(state.events, pl);
+      if (state.view === 'calendar') render();
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'birthdays' }, (pl) => {
+      applyChange(state.birthdays, pl);
+      if (state.view === 'calendar') render();
     })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, (pl) => {
       applyChange(state.profiles, pl);
@@ -194,18 +216,23 @@ function renderLogin() {
 // ---------- Rahmen ----------
 function render() {
   if (!state.session || !state.me) return;
-  const main = state.view === 'profile' ? profileHTML() : todosHTML();
-  const title = state.view === 'profile' ? 'Mein Profil' : 'To-dos';
+  const views = {
+    todos: ['To-dos', todosHTML],
+    calendar: ['Kalender', cal.calendarHTML],
+    profile: ['Mein Profil', profileHTML],
+  };
+  const [title, html] = views[state.view] || views.todos;
+  const main = html();
   app.innerHTML = `
     <header class="topbar">
       <h1>${title}</h1>
       <button class="icon-btn" data-act="nav" data-view="profile" aria-label="Mein Profil">${avatar(state.me, 'sm')}</button>
     </header>
     <main class="content">${main}</main>
-    ${state.view === 'todos' ? '<button class="fab" data-act="new" aria-label="Neue Aufgabe">+</button>' : ''}
+    ${state.view === 'todos' || (state.view === 'calendar' && !state.calMissing) ? '<button class="fab" data-act="new" aria-label="Neu">+</button>' : ''}
     <nav class="tabbar">
       ${tab('todos', '✓', 'To-dos')}
-      ${tab('calendar', '📅', 'Kalender', true)}
+      ${tab('calendar', '📅', 'Kalender')}
       ${tab('food', '🍽', 'Essen', true)}
       ${tab('board', '📌', 'Pinnwand', true)}
       ${tab('profile', '👤', 'Profil')}
@@ -459,7 +486,7 @@ function profileHTML() {
       </ul>
 
       <button class="ghost wide" id="p-logout">Abmelden</button>
-      <p class="muted small center">FamilienApp · Version 1</p>
+      <p class="muted small center">FamilienApp · Version 2</p>
     </div>`;
 }
 
@@ -569,6 +596,7 @@ app.addEventListener('click', (e) => {
   const el = e.target.closest('[data-act]');
   if (!el) return;
   const act = el.dataset.act;
+  if (cal.handleCalAction(act, el)) return;
   const li = el.closest('.todo');
   if (act === 'nav') {
     if (el.dataset.soon) return toast('Kommt in der nächsten Version 🙂');
@@ -584,11 +612,17 @@ app.addEventListener('click', (e) => {
   } else if (act === 'edit') {
     openSheet(state.todos.find((x) => x.id === li.dataset.id));
   } else if (act === 'new') {
-    openSheet(null);
+    if (state.view === 'calendar') cal.openNew(); else openSheet(null);
   } else if (act === 'toggle-done') {
     state.showDone = !state.showDone;
     render();
   }
 });
 
-init();
+cal.setup({ state, sb, avatar, esc, toast, fail, render, sortedProfiles, profileById, applyChange });
+cal.initCal();
+
+init().catch((err) => {
+  console.error(err);
+  app.innerHTML = `<div class="center-card"><h1>FamilienApp</h1><p class="error">Fehler beim Start:</p><pre style="white-space:pre-wrap">${esc(err?.message || err)}</pre></div>`;
+});
