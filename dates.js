@@ -169,3 +169,17 @@ export function shortDay(s) {
   const d = parse(s);
   return { wd: WD_SHORT[d.getDay()], label: `${d.getDate()}.${d.getMonth() + 1}.` };
 }
+
+// ---------- Pinnwand ----------
+export function relTime(iso, now = new Date()) {
+  const t = new Date(iso);
+  const min = Math.round((now - t) / 60000);
+  if (min < 1) return 'gerade eben';
+  if (min < 60) return `vor ${min} Min.`;
+  const today = todayStr(now);
+  const day = toStr(t);
+  const hm = `${pad(t.getHours())}:${pad(t.getMinutes())}`;
+  if (day === today) return `heute ${hm}`;
+  if (diffDays(today, day) === 1) return `gestern ${hm}`;
+  return `${t.getDate()}.${t.getMonth() + 1}. ${hm}`;
+}

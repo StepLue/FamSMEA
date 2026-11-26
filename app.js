@@ -1,7 +1,9 @@
 import { sb, configured } from './supabase-client.js';
-import { todayStr, nextDue, formatDue, bucket, repeatLabel } from './dates.js';
+import { todayStr, nextDue, formatDue, bucket, repeatLabel, addDays, formatLong } from './dates.js';
 import * as cal from './calendar.js';
 import * as meals from './meals.js';
+import * as board from './board.js';
+import * as push from './push.js';
 
 // ---------- Hilfen ----------
 const $ = (sel, el = document) => el.querySelector(sel);
@@ -31,8 +33,10 @@ const state = {
   mealPlan: [],
   mealWeek: null,
   mealsMissing: false,
+  notes: [],
+  notesMissing: false,
   filter: 'all',
-  view: 'todos',
+  view: 'home',
   showDone: false,
   draft: null,
   channel: null,
@@ -104,6 +108,9 @@ async function init() {
   start();
 }
 
+const startView = new URLSearchParams(location.search).get('view');
+if (['home', 'todos', 'calendar', 'food', 'board', 'profile'].includes(startView)) state.view = startView;
+
 async function start() {
   if (!state.session) {
     state.channel?.unsubscribe();
@@ -150,6 +157,16 @@ async function loadAll() {
   if (state.mealsMissing) console.warn('Essensplan-Tabellen fehlen', di.error || mp.error);
   state.dishes = di.data || [];
   state.mealPlan = mp.data || [];
+  // Pinnwand
+  const nt = await sb.from('notes').select('*');
+  state.notesMissing = !!nt.error;
+  state.notes = nt.data || [];
+  const oldNotes = state.notes.filter((n) => !n.pinned && n.created_at < board.cutoffISO());
+  if (oldNotes.length) {
+    state.notes = state.notes.filter((n) => !oldNotes.includes(n));
+    sb.from('notes').delete().in('id', oldNotes.map((n) => n.id)).then(() => {});
+  }
+  board.initSeen();
   state.me = profileById(uid);
   if (!state.me) {
     const name = (state.session.user.email || '').split('@')[0];
@@ -172,7 +189,7 @@ function subscribe() {
   state.channel = sb.channel('familie')
     .on('postgres_changes', { event: '*', schema: 'public', table: 'todos' }, (pl) => {
       applyChange(state.todos, pl);
-      if (state.view === 'todos') render();
+      if (state.view === 'todos' || state.view === 'home') render();
     })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'events' }, (pl) => {
       applyChange(state.events, pl);
@@ -191,6 +208,10 @@ function subscribe() {
       state.mealPlan = state.mealPlan.filter((x) => x.date !== key);
       if (pl.eventType !== 'DELETE') state.mealPlan.push(pl.new);
       if (state.view === 'food') render();
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'notes' }, (pl) => {
+      applyChange(state.notes, pl);
+      if (state.view !== 'profile') render();
     })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, (pl) => {
       applyChange(state.profiles, pl);
@@ -242,7 +263,9 @@ function renderLogin() {
 function render() {
   if (!state.session || !state.me) return;
   const views = {
+    home: ['Heute', homeHTML],
     todos: ['To-dos', todosHTML],
+    board: ['Pinnwand', board.boardHTML],
     calendar: ['Kalender', cal.calendarHTML],
     food: ['Essensplan', meals.mealsHTML],
     profile: ['Mein Profil', profileHTML],
@@ -257,19 +280,79 @@ function render() {
     <main class="content">${main}</main>
     ${state.view === 'todos' || (state.view === 'calendar' && !state.calMissing) ? '<button class="fab" data-act="new" aria-label="Neu">+</button>' : ''}
     <nav class="tabbar">
+      ${tab('home', '🏠', 'Heute')}
       ${tab('todos', '✓', 'To-dos')}
       ${tab('calendar', '📅', 'Kalender')}
       ${tab('food', '🍽', 'Essen')}
-      ${tab('board', '📌', 'Pinnwand', true)}
-      ${tab('profile', '👤', 'Profil')}
+      ${tab('board', '📌', 'Pinnwand')}
     </nav>`;
   if (state.view === 'profile') bindProfile();
+  if (state.view === 'board') board.bindBoard();
 }
 
-function tab(view, icon, label, soon = false) {
+function tab(view, icon, label) {
   const active = state.view === view ? ' active' : '';
-  return `<button class="tab${active}${soon ? ' soon' : ''}" data-act="nav" data-view="${view}" ${soon ? 'data-soon="1"' : ''}>
-    <span class="ti">${icon}</span><span>${label}</span></button>`;
+  const badge = view === 'board' && state.view !== 'board' ? board.unreadCount() : 0;
+  return `<button class="tab${active}" data-act="nav" data-view="${view}">
+    <span class="ti">${icon}${badge ? `<b class="badge">${badge}</b>` : ''}</span><span>${label}</span></button>`;
+}
+
+// ---------- Startseite „Heute“ ----------
+function homeCard(view, title, body) {
+  return `<section class="home-card">
+    <button class="home-head" data-act="nav" data-view="${view}"><h3>${title}</h3><span aria-hidden="true">›</span></button>
+    ${body}</section>`;
+}
+
+function homeHTML() {
+  const today = todayStr();
+  const me = state.me;
+  const h = new Date().getHours();
+  const greet = h < 11 ? 'Guten Morgen' : h < 18 ? 'Hallo' : 'Guten Abend';
+  let html = `<div class="hello">${avatar(me, 'md')}<div><h2>${greet}, ${esc(me.name)}!</h2>
+    <p class="muted">${formatLong(today).replace('Heute · ', '')}</p></div></div>`;
+
+  if (!state.calMissing) {
+    const ev = cal.dayItems(today);
+    html += homeCard('calendar', '📅 Heute im Kalender',
+      ev.length ? cal.itemsListHTML(ev) : '<p class="muted none">Keine Termine heute.</p>');
+  }
+
+  const open = state.todos.filter((t) => !t.done && t.due && t.due <= today);
+  const mine = open.filter((t) => t.assignee === me.id || !t.assignee)
+    .sort((a, b) => a.due.localeCompare(b.due) || a.created_at.localeCompare(b.created_at));
+  const others = open.length - mine.length;
+  html += homeCard('todos', '✓ Meine Aufgaben heute',
+    (mine.length ? `<ul class="todos">${mine.map((t) => todoItem(t, today)).join('')}</ul>` : '<p class="muted none">Alles erledigt 🎉</p>')
+    + (others ? `<p class="muted small more">+ ${others} ${others === 1 ? 'Aufgabe' : 'Aufgaben'} der anderen für heute</p>` : ''));
+
+  if (!state.mealsMissing) {
+    const p = state.mealPlan.find((x) => x.date === today);
+    const dish = p && (state.dishes.find((d) => d.id === p.dish_id)?.name || p.dish_name);
+    const cook = p?.cook ? profileById(p.cook) : null;
+    html += homeCard('food', '🍽 Heute gibt’s',
+      dish ? `<div class="home-meal"><b>${esc(dish)}</b>${cook ? `<span class="muted">👩‍🍳 ${esc(cook.name)} kocht</span>` : ''}${p.note ? `<span class="muted">${esc(p.note)}</span>` : ''}</div>`
+        : '<p class="muted none">Noch nichts geplant. Antippen zum Planen.</p>');
+  }
+
+  if (!state.notesMissing) {
+    const notes = board.sortedNotes().slice(0, 2);
+    const unread = board.unreadCount();
+    html += homeCard('board', `📌 Pinnwand${unread ? ` <span class="badge inline">${unread} neu</span>` : ''}`,
+      notes.length ? `<ul class="notes compact">${notes.map((n) => board.noteHTML(n, true)).join('')}</ul>` : '<p class="muted none">Keine Nachrichten.</p>');
+  }
+
+  if (!state.calMissing) {
+    const bdays = cal.upcomingBirthdays(today, 14);
+    if (bdays.length) {
+      html += homeCard('calendar', '🎂 Geburtstage in den nächsten 2 Wochen', `<ul class="bday-list">${bdays.map((it) =>
+        `<li><span>🎂 <b>${esc(it.b.name)}</b>${it.age != null ? ` wird ${it.age}` : ''}</span><span class="muted">${formatDue(it.date, today)}</span></li>`).join('')}</ul>`);
+    }
+    const tomorrow = addDays(today, 1);
+    const evT = cal.dayItems(tomorrow).filter((it) => it.kind === 'event');
+    if (evT.length) html += homeCard('calendar', '🌙 Morgen', cal.itemsListHTML(evT));
+  }
+  return html;
 }
 
 // ---------- To-dos ----------
@@ -494,6 +577,13 @@ function profileHTML() {
 
       <button class="primary wide" id="p-save">Speichern</button>
 
+      <div class="box push-box">
+        <b>🔔 Erinnerungen auf diesem Gerät</b>
+        <p class="muted small" id="push-status">Prüfe …</p>
+        <div class="row" id="push-actions"></div>
+        <p class="muted small">Du bekommst: deine Aufgaben morgens um 7 Uhr, Termine am Vorabend und eine Stunde vorher, Geburtstage, neue Pinnwand-Nachrichten.</p>
+      </div>
+
       <details class="box">
         <summary>Passwort ändern</summary>
         <input type="password" id="p-pass" placeholder="Neues Passwort (mind. 6 Zeichen)" autocomplete="new-password">
@@ -512,7 +602,7 @@ function profileHTML() {
       </ul>
 
       <button class="ghost wide" id="p-logout">Abmelden</button>
-      <p class="muted small center">FamilienApp · Version 3</p>
+      <p class="muted small center">FamilienApp · Version 4</p>
     </div>`;
 }
 
@@ -559,6 +649,34 @@ function bindProfile() {
     toast('Passwort geändert ✓');
   });
   $('#p-logout').addEventListener('click', () => sb.auth.signOut());
+  updatePushBox();
+}
+
+async function updatePushBox() {
+  const st = await push.status().catch(() => 'unsupported');
+  const el = $('#push-status');
+  const actions = $('#push-actions');
+  if (!el || !actions) return;
+  const texts = {
+    on: '✅ Aktiv auf diesem Gerät.',
+    off: 'Aus. Tippe auf „Einschalten“.',
+    denied: 'Benachrichtigungen sind für diese App in den Handy-Einstellungen blockiert. Bitte dort erlauben.',
+    unsupported: 'Dieses Gerät oder dieser Browser unterstützt keine Benachrichtigungen.',
+    'ios-install': 'Auf dem iPhone funktionieren Erinnerungen nur, wenn die App über Safari → Teilen → „Zum Home-Bildschirm“ installiert und von dort geöffnet wird.',
+  };
+  el.textContent = texts[st];
+  actions.innerHTML = st === 'on'
+    ? '<button class="ghost" data-push="test">Test</button><button class="ghost" data-push="off">Ausschalten</button>'
+    : st === 'off' ? '<button class="primary" data-push="on">Einschalten</button>' : '';
+  actions.querySelectorAll('[data-push]').forEach((b) => b.addEventListener('click', async () => {
+    b.disabled = true;
+    try {
+      if (b.dataset.push === 'on') await push.enable();
+      if (b.dataset.push === 'off') await push.disable();
+      if (b.dataset.push === 'test') await push.test();
+    } catch (err) { fail(err); }
+    updatePushBox();
+  }));
 }
 
 async function saveProfile() {
@@ -622,11 +740,11 @@ app.addEventListener('click', (e) => {
   const el = e.target.closest('[data-act]');
   if (!el) return;
   const act = el.dataset.act;
+  if (act === 'note-pin' || act === 'note-del') { board.handleBoardAction(act, el); return; }
   if (cal.handleCalAction(act, el)) return;
   if (meals.handleMealAction(act, el)) return;
   const li = el.closest('.todo');
   if (act === 'nav') {
-    if (el.dataset.soon) return toast('Kommt in der nächsten Version 🙂');
     state.view = el.dataset.view;
     state.draft = null;
     render();
@@ -648,6 +766,8 @@ app.addEventListener('click', (e) => {
 
 cal.setup({ state, sb, avatar, esc, toast, fail, render, sortedProfiles, profileById, applyChange });
 cal.initCal();
+board.setup({ state, sb, avatar, esc, toast, fail, render, profileById, applyChange });
+push.setup({ state, sb, toast, fail });
 meals.setup({ state, sb, avatar, esc, toast, fail, render, sortedProfiles, profileById, applyChange });
 meals.initMeals();
 

@@ -300,3 +300,15 @@ function bdayFields(b) {
     <p class="muted small">Mit Geburtsjahr steht im Kalender, wie alt die Person wird.</p>
     <textarea name="note" placeholder="Notiz, z. B. Geschenkidee (optional)" rows="2">${esc(x.note || '')}</textarea>`;
 }
+
+// ---------- für die Startseite ----------
+export function dayItems(date) {
+  return itemsForRange(date, date)[date] || [];
+}
+export function itemsListHTML(items) {
+  return `<ul class="events">${items.map(itemHTML).join('')}</ul>`;
+}
+export function upcomingBirthdays(from, days) {
+  const map = itemsForRange(from, addDays(from, days));
+  return Object.keys(map).sort().flatMap((d) => map[d].filter((it) => it.kind === 'bday'));
+}

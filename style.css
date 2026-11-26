@@ -235,3 +235,40 @@ input[type=time], input[name=location] {
 .dish-list input { flex: 1; padding: 10px 12px; border-radius: 12px; border: 2px solid var(--line); background: var(--card); outline: none; }
 .dish-list input:focus { border-color: var(--accent); }
 .icon-del { width: 40px; height: 40px; border-radius: 12px; background: var(--card); border: 2px solid var(--line); font-size: 18px; flex: none; }
+
+/* ---------- Startseite „Heute“ ---------- */
+.hello { display: flex; align-items: center; gap: 14px; margin: 6px 0 14px; }
+.hello h2 { font-size: 24px; }
+.hello p { margin: 2px 0 0; }
+.home-card { background: #F4EEE4; border-radius: 22px; padding: 12px; margin-bottom: 12px; }
+.home-head { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 2px 4px 10px; text-align: left; }
+.home-head h3 { font-size: 18px; display: flex; align-items: center; gap: 8px; }
+.home-head span { font-size: 24px; color: var(--muted); }
+.home-card .none { margin: 0 4px 4px; font-size: 15px; }
+.home-card .more { margin: 8px 4px 0; }
+.home-meal { background: var(--card); border-radius: var(--radius); padding: 12px 14px; display: flex; flex-direction: column; gap: 2px; }
+.home-meal b { font-size: 18px; }
+.bday-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.bday-list li { display: flex; justify-content: space-between; gap: 10px; background: #FDF0F5; border-radius: 14px; padding: 10px 14px; }
+
+/* ---------- Pinnwand ---------- */
+.compose { background: var(--card); border-radius: var(--radius); padding: 12px; display: flex; flex-direction: column; gap: 10px;
+  box-shadow: 0 1px 2px rgba(31, 42, 68, .06); margin: 4px 0 16px; }
+.notes { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.note { --c: #9AA3B2; background: var(--card); border-radius: var(--radius); padding: 12px 14px; border-top: 5px solid var(--c);
+  box-shadow: 0 1px 2px rgba(31, 42, 68, .06); }
+.note.pinned { background: #FFF8E1; }
+.note-head { display: flex; align-items: center; gap: 10px; }
+.note-who { flex: 1; display: flex; flex-direction: column; line-height: 1.2; }
+.note-who span { font-size: 13px; color: var(--muted); }
+.note-head .icon-del { width: 36px; height: 36px; font-size: 16px; }
+.pin-badge { font-size: 18px; }
+.note-text { margin-top: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.notes.compact .note { padding: 10px 12px; }
+.notes.compact .note-text { margin-top: 6px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.tab .ti { position: relative; }
+.badge { position: absolute; top: -4px; right: -12px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--danger);
+  color: #fff; font-size: 11px; font-weight: 700; line-height: 18px; font-style: normal; font-family: 'Nunito Sans', sans-serif; }
+.badge.inline { position: static; display: inline-block; font-size: 12px; }
+.push-box { display: flex; flex-direction: column; gap: 8px; }
+.push-box p { margin: 0; }
