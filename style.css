@@ -211,3 +211,27 @@ textarea { resize: vertical; }
 input[type=time], input[name=location] {
   width: 100%; padding: 12px 14px; border-radius: 14px; border: 2px solid var(--line); background: var(--card); outline: none; }
 .person input[type=checkbox]:checked + .avatar { opacity: 1; transform: scale(1.08); box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--c, var(--ink)); }
+
+/* ---------- Essensplan ---------- */
+.cal-head h2 small { display: block; font-family: 'Nunito Sans', sans-serif; font-size: 13px; font-weight: 600; color: var(--muted); }
+.meals { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.meal { display: flex; align-items: center; gap: 14px; background: var(--card); border-radius: var(--radius); padding: 12px 14px;
+  box-shadow: 0 1px 2px rgba(31, 42, 68, .06); cursor: pointer; border: 2px solid transparent; }
+.meal.today { border-color: var(--accent); }
+.meal.past { opacity: .55; }
+.meal-day { width: 44px; flex: none; display: flex; flex-direction: column; align-items: center; line-height: 1.15; }
+.meal-day b { font-family: 'Fredoka', sans-serif; font-size: 20px; font-weight: 600; }
+.meal.today .meal-day b { color: var(--accent-dark); }
+.meal-day span { font-size: 13px; color: var(--muted); }
+.meal-body { flex: 1; min-width: 0; }
+.meal-body .title { font-weight: 600; overflow-wrap: anywhere; }
+.meal-body .title.add { color: var(--muted); font-weight: 600; }
+.meal-body .meta { font-size: 14px; color: var(--muted); margin-top: 2px; }
+.cook { display: flex; align-items: center; gap: 2px; font-size: 16px; flex: none; }
+.plain-input { width: 100%; padding: 12px 14px; border-radius: 14px; border: 2px solid var(--line); background: var(--card); outline: none; }
+.row .plain-input, .new-dish input { padding: 12px 14px; border-radius: 14px; border: 2px solid var(--line); background: var(--card); outline: none; }
+.dish-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.dish-list li { display: flex; gap: 8px; align-items: center; }
+.dish-list input { flex: 1; padding: 10px 12px; border-radius: 12px; border: 2px solid var(--line); background: var(--card); outline: none; }
+.dish-list input:focus { border-color: var(--accent); }
+.icon-del { width: 40px; height: 40px; border-radius: 12px; background: var(--card); border: 2px solid var(--line); font-size: 18px; flex: none; }

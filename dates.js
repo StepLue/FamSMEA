@@ -151,3 +151,21 @@ export function birthdayOccurrences(b, from, to) {
 }
 
 export const timeShort = (t) => (t ? String(t).slice(0, 5) : '');
+
+// ---------- Essensplan ----------
+export function weekStart(s) {
+  const d = parse(s);
+  return addDays(s, -((d.getDay() + 6) % 7));
+}
+
+export function isoWeek(s) {
+  const d = parse(s);
+  d.setDate(d.getDate() + 3 - ((d.getDay() + 6) % 7)); // Donnerstag dieser Woche
+  const jan4 = new Date(d.getFullYear(), 0, 4);
+  return 1 + Math.round(((d - jan4) / 86400000 - 3 + ((jan4.getDay() + 6) % 7)) / 7);
+}
+
+export function shortDay(s) {
+  const d = parse(s);
+  return { wd: WD_SHORT[d.getDay()], label: `${d.getDate()}.${d.getMonth() + 1}.` };
+}

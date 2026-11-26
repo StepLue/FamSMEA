@@ -1,6 +1,6 @@
 // Service Worker: Netz zuerst (immer aktuelle Version), Cache nur als Notlösung offline.
-const CACHE = 'familienapp-v2';
-const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'dates.js', 'config.js', 'supabase-client.js', 'calendar.js', 'manifest.json'];
+const CACHE = 'familienapp-v3';
+const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'dates.js', 'config.js', 'supabase-client.js', 'calendar.js', 'meals.js', 'manifest.json'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

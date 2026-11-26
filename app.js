@@ -1,6 +1,7 @@
 import { sb, configured } from './supabase-client.js';
 import { todayStr, nextDue, formatDue, bucket, repeatLabel } from './dates.js';
 import * as cal from './calendar.js';
+import * as meals from './meals.js';
 
 // ---------- Hilfen ----------
 const $ = (sel, el = document) => el.querySelector(sel);
@@ -26,6 +27,10 @@ const state = {
   birthdays: [],
   cal: null,
   calMissing: false,
+  dishes: [],
+  mealPlan: [],
+  mealWeek: null,
+  mealsMissing: false,
   filter: 'all',
   view: 'todos',
   showDone: false,
@@ -135,6 +140,16 @@ async function loadAll() {
   if (state.calMissing) console.warn('Kalender-Tabellen fehlen', ev.error || bd.error);
   state.events = ev.data || [];
   state.birthdays = bd.data || [];
+  // Essensplan (nur die letzten 60 Tage und die Zukunft laden)
+  const since = new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10);
+  const [di, mp] = await Promise.all([
+    sb.from('dishes').select('*'),
+    sb.from('meal_plan').select('*').gte('date', since),
+  ]);
+  state.mealsMissing = !!(di.error || mp.error);
+  if (state.mealsMissing) console.warn('Essensplan-Tabellen fehlen', di.error || mp.error);
+  state.dishes = di.data || [];
+  state.mealPlan = mp.data || [];
   state.me = profileById(uid);
   if (!state.me) {
     const name = (state.session.user.email || '').split('@')[0];
@@ -166,6 +181,16 @@ function subscribe() {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'birthdays' }, (pl) => {
       applyChange(state.birthdays, pl);
       if (state.view === 'calendar') render();
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'dishes' }, (pl) => {
+      applyChange(state.dishes, pl);
+      if (state.view === 'food') render();
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'meal_plan' }, (pl) => {
+      const key = (pl.new && pl.new.date) || (pl.old && pl.old.date);
+      state.mealPlan = state.mealPlan.filter((x) => x.date !== key);
+      if (pl.eventType !== 'DELETE') state.mealPlan.push(pl.new);
+      if (state.view === 'food') render();
     })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, (pl) => {
       applyChange(state.profiles, pl);
@@ -219,6 +244,7 @@ function render() {
   const views = {
     todos: ['To-dos', todosHTML],
     calendar: ['Kalender', cal.calendarHTML],
+    food: ['Essensplan', meals.mealsHTML],
     profile: ['Mein Profil', profileHTML],
   };
   const [title, html] = views[state.view] || views.todos;
@@ -233,7 +259,7 @@ function render() {
     <nav class="tabbar">
       ${tab('todos', '✓', 'To-dos')}
       ${tab('calendar', '📅', 'Kalender')}
-      ${tab('food', '🍽', 'Essen', true)}
+      ${tab('food', '🍽', 'Essen')}
       ${tab('board', '📌', 'Pinnwand', true)}
       ${tab('profile', '👤', 'Profil')}
     </nav>`;
@@ -486,7 +512,7 @@ function profileHTML() {
       </ul>
 
       <button class="ghost wide" id="p-logout">Abmelden</button>
-      <p class="muted small center">FamilienApp · Version 2</p>
+      <p class="muted small center">FamilienApp · Version 3</p>
     </div>`;
 }
 
@@ -597,6 +623,7 @@ app.addEventListener('click', (e) => {
   if (!el) return;
   const act = el.dataset.act;
   if (cal.handleCalAction(act, el)) return;
+  if (meals.handleMealAction(act, el)) return;
   const li = el.closest('.todo');
   if (act === 'nav') {
     if (el.dataset.soon) return toast('Kommt in der nächsten Version 🙂');
@@ -621,6 +648,8 @@ app.addEventListener('click', (e) => {
 
 cal.setup({ state, sb, avatar, esc, toast, fail, render, sortedProfiles, profileById, applyChange });
 cal.initCal();
+meals.setup({ state, sb, avatar, esc, toast, fail, render, sortedProfiles, profileById, applyChange });
+meals.initMeals();
 
 init().catch((err) => {
   console.error(err);
