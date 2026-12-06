@@ -288,6 +288,7 @@ function render() {
     </nav>`;
   if (state.view === 'profile') bindProfile();
   if (state.view === 'board') board.bindBoard();
+  updateBadge();
 }
 
 function tab(view, icon, label) {
@@ -318,13 +319,11 @@ function homeHTML() {
       ev.length ? cal.itemsListHTML(ev) : '<p class="muted none">Keine Termine heute.</p>');
   }
 
-  const open = state.todos.filter((t) => !t.done && t.due && t.due <= today);
-  const mine = open.filter((t) => t.assignee === me.id || !t.assignee)
-    .sort((a, b) => a.due.localeCompare(b.due) || a.created_at.localeCompare(b.created_at));
-  const others = open.length - mine.length;
-  html += homeCard('todos', '✓ Meine Aufgaben heute',
+  const mine = state.todos.filter((t) => myPartOpen(t, me.id)).sort(todoSort);
+  const others = state.todos.filter((t) => !t.done && !isMine(t, me.id)).length;
+  html += homeCard('todos', '✓ Meine Aufgaben',
     (mine.length ? `<ul class="todos">${mine.map((t) => todoItem(t, today)).join('')}</ul>` : '<p class="muted none">Alles erledigt 🎉</p>')
-    + (others ? `<p class="muted small more">+ ${others} ${others === 1 ? 'Aufgabe' : 'Aufgaben'} der anderen für heute</p>` : ''));
+    + (others ? `<p class="muted small more">+ ${others} offene ${others === 1 ? 'Aufgabe' : 'Aufgaben'} der anderen (unter To-dos)</p>` : ''));
 
   if (!state.mealsMissing) {
     const p = state.mealPlan.find((x) => x.date === today);
@@ -358,7 +357,7 @@ function homeHTML() {
 // ---------- To-dos ----------
 function todosHTML() {
   const today = todayStr();
-  const list = state.todos.filter((t) => state.filter === 'all' || t.assignee === state.filter);
+  const list = state.todos.filter((t) => state.filter === 'all' || assigneesOf(t).includes(state.filter));
   const chips = [`<button class="chip${state.filter === 'all' ? ' active' : ''}" data-act="filter" data-id="all">Alle</button>`]
     .concat(sortedProfiles().map((p) =>
       `<button class="chip${state.filter === p.id ? ' active' : ''}" data-act="filter" data-id="${p.id}" style="--c:${esc(p.color)}">
@@ -366,7 +365,7 @@ function todosHTML() {
 
   const byGroup = {};
   for (const t of list) (byGroup[bucket(t, today)] ||= []).push(t);
-  const sortFn = (a, b) => (a.due || '9999').localeCompare(b.due || '9999') || a.created_at.localeCompare(b.created_at);
+  const sortFn = todoSort;
 
   let html = `<div class="chips">${chips}</div>`;
   let open = 0;
@@ -390,49 +389,118 @@ function todosHTML() {
   return html;
 }
 
+// Mehrere Personen pro To-do: leer = für alle (einer erledigt es),
+// mehrere = jeder hakt seinen Teil ab.
+const assigneesOf = (t) => (t.assignees && t.assignees.length ? t.assignees : (t.assignee ? [t.assignee] : []));
+const doneListOf = (t) => t.done_list || [];
+const isMine = (t, uid) => { const a = assigneesOf(t); return !a.length || a.includes(uid); };
+const myPartOpen = (t, uid) => !t.done && isMine(t, uid) && !(assigneesOf(t).length > 1 && doneListOf(t).includes(uid));
+const todoSort = (a, b) => (a.due || '9999').localeCompare(b.due || '9999') || a.created_at.localeCompare(b.created_at);
+
 function todoItem(t, today) {
-  const who = profileById(t.assignee);
+  const people = assigneesOf(t).map(profileById).filter(Boolean);
+  const multi = people.length > 1;
+  const dl = doneListOf(t);
   const meta = [];
   if (t.due && !t.done) meta.push(`<span class="due ${bucket(t, today)}">${formatDue(t.due, today)}</span>`);
-  if (t.repeat !== 'none') meta.push(`<span>↻ ${repeatLabel(t.repeat, t.repeat_days)}${t.rotate ? ' · reihum' : ''}</span>`);
+  if (t.repeat !== 'none') meta.push(`<span>↻ ${repeatLabel(t.repeat, t.repeat_days)}${t.rotate && !multi ? ' · reihum' : ''}</span>`);
+  if (multi && !t.done) {
+    const open = people.filter((p) => !dl.includes(p.id)).map((p) => p.name);
+    if (dl.length) meta.push(`<span>noch offen: ${esc(open.join(', '))}</span>`);
+  }
   if (t.done) {
     const by = profileById(t.done_by);
-    meta.push(`<span>erledigt${by ? ' von ' + esc(by.name) : ''}</span>`);
+    meta.push(`<span>erledigt${by && !multi ? ' von ' + esc(by.name) : ''}</span>`);
   }
   if (t.note) meta.push('<span title="Notiz">📝</span>');
-  const color = who?.color || '#9AA3B2';
-  return `<li class="todo${t.done ? ' is-done' : ''}" data-id="${t.id}" style="--c:${esc(color)}">
-    <button class="check" data-act="toggle" aria-label="${t.done ? 'Wieder öffnen' : 'Erledigt'}">${t.done ? '✓' : ''}</button>
+  const color = people[0]?.color || '#9AA3B2';
+  const mineDone = multi && dl.includes(state.me.id) && !t.done;
+  const progress = multi && !t.done && dl.length ? `${dl.length}/${people.length}` : '';
+  const faces = people.length
+    ? people.map((p) => `<span class="face${multi && dl.includes(p.id) ? ' part-done' : ''}">${avatar(p, 'sm')}</span>`).join('')
+    : avatar(null, 'sm');
+  return `<li class="todo${t.done ? ' is-done' : ''}${mineDone ? ' mine-done' : ''}" data-id="${t.id}" style="--c:${esc(color)}">
+    <button class="check" data-act="toggle" aria-label="${t.done ? 'Wieder öffnen' : 'Erledigt'}">${t.done || mineDone ? '✓' : progress}</button>
     <div class="body" data-act="edit">
       <div class="title">${esc(t.title)}</div>
       ${meta.length ? `<div class="meta">${meta.join('')}</div>` : ''}
     </div>
-    <div data-act="edit">${avatar(who, 'sm')}</div>
+    <div class="faces" data-act="edit">${faces}</div>
   </li>`;
+}
+
+// Kleine Bestätigungsabfrage
+function confirmDialog(title, text = '', okLabel = 'Ja, erledigt') {
+  return new Promise((resolve) => {
+    const d = document.createElement('div');
+    d.className = 'dialog-backdrop';
+    d.innerHTML = `<div class="dialog" role="dialog" aria-modal="true">
+      <h3>${esc(title)}</h3>${text ? `<p>${esc(text)}</p>` : ''}
+      <div class="actions"><span class="spacer"></span>
+        <button type="button" class="ghost" data-r="0">Abbrechen</button>
+        <button type="button" class="primary" data-r="1">${esc(okLabel)}</button></div></div>`;
+    document.body.appendChild(d);
+    requestAnimationFrame(() => d.classList.add('open'));
+    const finish = (v) => { d.classList.remove('open'); setTimeout(() => d.remove(), 200); resolve(v); };
+    d.addEventListener('click', (e) => {
+      if (e.target === d) return finish(false);
+      const b = e.target.closest('[data-r]');
+      if (b) finish(b.dataset.r === '1');
+    });
+  });
 }
 
 async function toggleTodo(id, li) {
   const t = state.todos.find((x) => x.id === id);
   if (!t) return;
+  const uid = state.me.id;
+  const people = assigneesOf(t);
+  const multi = people.length > 1;
+  const dl = doneListOf(t);
+  const names = (ids) => ids.map((x) => profileById(x)?.name).filter(Boolean).join(', ');
   const now = new Date().toISOString();
   let patch;
   let msg = '';
-  if (!t.done && t.repeat !== 'none') {
-    const due = nextDue(t.due, t.repeat, t.repeat_days);
-    let assignee = t.assignee;
-    if (t.rotate) {
-      const people = sortedProfiles();
-      const i = people.findIndex((p) => p.id === t.assignee);
-      assignee = people[(i + 1) % people.length]?.id ?? t.assignee;
-    }
-    patch = { due, assignee, last_done_at: now, last_done_by: state.me.id };
-    const next = profileById(assignee);
-    msg = `Erledigt ✓ Nächstes Mal: ${formatDue(due)}${t.rotate && next ? ' · ' + next.name : ''}`;
-  } else if (!t.done) {
-    patch = { done: true, done_at: now, done_by: state.me.id };
-    msg = 'Erledigt ✓';
+
+  if (t.done) {
+    if (!(await confirmDialog(`„${t.title}“ wieder öffnen?`, '', 'Wieder öffnen'))) return;
+    patch = { done: false, done_at: null, done_by: null, done_list: [] };
+  } else if (multi && people.includes(uid) && dl.includes(uid)) {
+    if (!(await confirmDialog(`Deinen Teil von „${t.title}“ wieder öffnen?`, '', 'Wieder öffnen'))) return;
+    patch = { done_list: dl.filter((x) => x !== uid) };
   } else {
-    patch = { done: false, done_at: null, done_by: null };
+    const partial = multi && people.includes(uid);
+    const newList = partial ? [...dl, uid] : dl;
+    const allDone = !partial || people.every((x) => newList.includes(x));
+    let question = `„${t.title}“ als erledigt markieren?`;
+    let hint = '';
+    if (partial && !allDone) {
+      question = `Deinen Teil von „${t.title}“ als erledigt markieren?`;
+      hint = `Danach fehlt noch: ${names(people.filter((x) => !newList.includes(x)))}`;
+    } else if (multi && !people.includes(uid)) {
+      question = `„${t.title}“ für alle als erledigt markieren?`;
+      hint = `Zugewiesen an: ${names(people)}`;
+    }
+    if (!(await confirmDialog(question, hint))) return;
+
+    if (!allDone) {
+      patch = { done_list: newList };
+      msg = 'Dein Teil ist erledigt ✓';
+    } else if (t.repeat !== 'none') {
+      const due = nextDue(t.due, t.repeat, t.repeat_days);
+      let next = people;
+      if (t.rotate && people.length === 1) {
+        const all = sortedProfiles();
+        const i = all.findIndex((p) => p.id === people[0]);
+        next = [all[(i + 1) % all.length]?.id ?? people[0]];
+      }
+      patch = { due, assignees: next, assignee: next.length === 1 ? next[0] : null, done_list: [], last_done_at: now, last_done_by: uid };
+      const np = t.rotate && next.length === 1 ? profileById(next[0]) : null;
+      msg = `Erledigt ✓ Nächstes Mal: ${formatDue(due)}${np ? ' · ' + np.name : ''}`;
+    } else {
+      patch = { done: true, done_at: now, done_by: uid, done_list: newList };
+      msg = 'Erledigt ✓';
+    }
   }
   li?.classList.add('checking');
   const backup = { ...t };
@@ -445,12 +513,20 @@ async function toggleTodo(id, li) {
   }, li ? 250 : 0);
 }
 
+// App-Symbol: Punkt/Zahl, solange eigene To-dos offen sind (wo das Handy es unterstützt)
+function updateBadge() {
+  if (!('setAppBadge' in navigator) || !state.me) return;
+  const today = todayStr();
+  const n = state.todos.filter((t) => myPartOpen(t, state.me.id) && (!t.due || t.due <= today)).length;
+  (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {});
+}
+
 // ---------- Formular (Sheet) ----------
 function openSheet(todo) {
   const isNew = !todo;
   const t = todo || {
     title: '', note: '',
-    assignee: state.filter !== 'all' ? state.filter : state.me.id,
+    assignees: [state.filter !== 'all' ? state.filter : state.me.id],
     due: '', repeat: 'none', repeat_days: 3, rotate: false,
   };
   const today = todayStr();
@@ -466,11 +542,10 @@ function openSheet(todo) {
 
       <div class="field-label">Für wen?</div>
       <div class="people">
-        ${people.map((p) => `<label class="person"><input type="radio" name="assignee" value="${p.id}" ${t.assignee === p.id ? 'checked' : ''}>
+        ${people.map((p) => `<label class="person"><input type="checkbox" name="assignees" value="${p.id}" ${assigneesOf(t).includes(p.id) ? 'checked' : ''}>
           ${avatar(p, 'md')}<span>${esc(p.name)}</span></label>`).join('')}
-        <label class="person"><input type="radio" name="assignee" value="" ${!t.assignee ? 'checked' : ''}>
-          ${avatar(null, 'md')}<span>Alle</span></label>
       </div>
+      <p class="muted small who-hint"></p>
 
       <div class="field-label">Wann?</div>
       <div class="row">
@@ -488,7 +563,7 @@ function openSheet(todo) {
         </select>
         <label class="days ${t.repeat === 'days' ? '' : 'hidden'}">alle <input type="number" name="repeat_days" min="1" max="365" value="${Number(t.repeat_days) || 3}"> Tage</label>
       </div>
-      <label class="switch ${t.repeat === 'none' ? 'hidden' : ''}">
+      <label class="switch rotate-switch ${t.repeat === 'none' ? 'hidden' : ''}">
         <input type="checkbox" name="rotate" ${t.rotate ? 'checked' : ''}>
         <span>Reihum: nach dem Erledigen ist die nächste Person dran</span>
       </label>
@@ -520,23 +595,35 @@ function openSheet(todo) {
       close(); render(); toast('Gelöscht');
     }
   });
+  const picked = () => [...form.querySelectorAll('input[name=assignees]:checked')].map((x) => x.value);
+  const updateWho = () => {
+    const n = picked().length;
+    $('.who-hint', form).textContent = n === 0 ? 'Niemand ausgewählt: für alle, einer erledigt es.'
+      : n > 1 ? 'Mehrere ausgewählt: jeder hakt seinen Teil selbst ab.' : '';
+    $('.rotate-switch', form).classList.toggle('hidden', form.elements.repeat.value === 'none' || n !== 1);
+  };
+  form.querySelectorAll('input[name=assignees]').forEach((x) => x.addEventListener('change', updateWho));
   form.elements.repeat.addEventListener('change', () => {
     $('.days', form).classList.toggle('hidden', form.elements.repeat.value !== 'days');
-    $('.switch', form).classList.toggle('hidden', form.elements.repeat.value === 'none');
+    updateWho();
   });
+  updateWho();
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const title = form.elements.title.value.trim();
     if (!title) { form.elements.title.focus(); form.elements.title.classList.add('invalid'); return; }
     const repeat = form.elements.repeat.value;
+    const assignees = picked();
     const data = {
       title,
       note: form.elements.note.value.trim() || null,
-      assignee: form.elements.assignee.value || null,
+      assignees,
+      assignee: assignees.length === 1 ? assignees[0] : null,
+      done_list: isNew ? [] : doneListOf(todo).filter((x) => assignees.includes(x)),
       due: form.elements.due.value || (repeat !== 'none' ? today : null),
       repeat,
       repeat_days: repeat === 'days' ? Math.max(1, Number(form.elements.repeat_days.value) || 1) : null,
-      rotate: repeat !== 'none' && form.elements.rotate.checked,
+      rotate: repeat !== 'none' && assignees.length === 1 && form.elements.rotate.checked,
     };
     const btn = form.querySelector('[type=submit]');
     btn.disabled = true;
@@ -602,7 +689,7 @@ function profileHTML() {
       </ul>
 
       <button class="ghost wide" id="p-logout">Abmelden</button>
-      <p class="muted small center">FamilienApp · Version 4</p>
+      <p class="muted small center">FamilienApp · Version 5</p>
     </div>`;
 }
 

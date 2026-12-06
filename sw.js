@@ -1,6 +1,6 @@
 // Service Worker: Netz zuerst (immer aktuelle Version), Cache nur als Notlösung offline.
 // Außerdem: Erinnerungen (Push) anzeigen.
-const CACHE = 'familienapp-v4';
+const CACHE = 'familienapp-v5';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'dates.js', 'config.js', 'supabase-client.js',
   'calendar.js', 'meals.js', 'board.js', 'push.js', 'push-key.js', 'manifest.json'];
 
@@ -32,6 +32,9 @@ self.addEventListener('fetch', (e) => {
 self.addEventListener('push', (e) => {
   let data = {};
   try { data = e.data ? e.data.json() : {}; } catch { data = { body: e.data && e.data.text() }; }
+  if (typeof data.badge === 'number' && self.navigator.setAppBadge) {
+    (data.badge ? self.navigator.setAppBadge(data.badge) : self.navigator.clearAppBadge()).catch(() => {});
+  }
   e.waitUntil(self.registration.showNotification(data.title || 'FamilienApp', {
     body: data.body || '',
     icon: 'icons/icon-192.png',

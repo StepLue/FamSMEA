@@ -272,3 +272,22 @@ input[type=time], input[name=location] {
 .badge.inline { position: static; display: inline-block; font-size: 12px; }
 .push-box { display: flex; flex-direction: column; gap: 8px; }
 .push-box p { margin: 0; }
+
+/* ---------- Version 5: Bestätigung, mehrere Personen ---------- */
+.dialog-backdrop { position: fixed; inset: 0; z-index: 40; background: rgba(31, 42, 68, 0); display: grid; place-items: center;
+  padding: 24px; transition: background .2s; }
+.dialog-backdrop.open { background: rgba(31, 42, 68, .45); }
+.dialog { width: 100%; max-width: 380px; background: var(--bg); border-radius: 22px; padding: 20px 18px 16px;
+  box-shadow: 0 12px 40px rgba(31, 42, 68, .25); transform: scale(.94); opacity: 0; transition: transform .2s, opacity .2s; }
+.dialog-backdrop.open .dialog { transform: none; opacity: 1; }
+.dialog h3 { font-size: 20px; line-height: 1.25; overflow-wrap: anywhere; }
+.dialog p { margin: 8px 0 0; color: var(--muted); }
+.dialog .actions { margin-top: 18px; }
+.todo .faces { cursor: pointer; }
+.face { position: relative; display: inline-flex; }
+.face.part-done::after { content: '✓'; position: absolute; right: -3px; bottom: -3px; width: 16px; height: 16px; border-radius: 50%;
+  background: #3D8B6D; color: #fff; font-size: 11px; font-weight: 700; display: grid; place-items: center; box-shadow: 0 0 0 2px var(--card); }
+.todo .check { font-size: 12px; }
+.todo.is-done .check, .todo.mine-done .check { font-size: 16px; }
+.todo.mine-done .check { background: color-mix(in srgb, var(--c) 45%, white); }
+.who-hint { margin: -2px 0 0 4px; min-height: 1em; }
