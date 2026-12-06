@@ -1,6 +1,6 @@
 // Service Worker: Netz zuerst (immer aktuelle Version), Cache nur als Notlösung offline.
 // Außerdem: Erinnerungen (Push) anzeigen.
-const CACHE = 'familienapp-v5';
+const CACHE = 'familienapp-v5b';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'dates.js', 'config.js', 'supabase-client.js',
   'calendar.js', 'meals.js', 'board.js', 'push.js', 'push-key.js', 'manifest.json'];
 

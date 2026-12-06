@@ -319,11 +319,20 @@ function homeHTML() {
       ev.length ? cal.itemsListHTML(ev) : '<p class="muted none">Keine Termine heute.</p>');
   }
 
-  const mine = state.todos.filter((t) => myPartOpen(t, me.id)).sort(todoSort);
-  const others = state.todos.filter((t) => !t.done && !isMine(t, me.id)).length;
+  // Nur Überfälliges, Heutiges, die nächsten 2 Tage und To-dos ohne Datum
+  const horizon = addDays(today, 2);
+  const soon = (t) => !t.due || t.due <= horizon;
+  const myOpen = state.todos.filter((t) => myPartOpen(t, me.id));
+  const mine = myOpen.filter(soon).sort(todoSort);
+  const later = myOpen.length - mine.length;
+  const others = state.todos.filter((t) => !t.done && !isMine(t, me.id) && soon(t)).length;
+  const extra = [
+    later ? `${later} ${later === 1 ? 'spätere Aufgabe' : 'spätere Aufgaben'} von dir` : '',
+    others ? `${others} ${others === 1 ? 'Aufgabe' : 'Aufgaben'} der anderen` : '',
+  ].filter(Boolean).join(' · ');
   html += homeCard('todos', '✓ Meine Aufgaben',
     (mine.length ? `<ul class="todos">${mine.map((t) => todoItem(t, today)).join('')}</ul>` : '<p class="muted none">Alles erledigt 🎉</p>')
-    + (others ? `<p class="muted small more">+ ${others} offene ${others === 1 ? 'Aufgabe' : 'Aufgaben'} der anderen (unter To-dos)</p>` : ''));
+    + (extra ? `<p class="muted small more">+ ${extra} (unter To-dos)</p>` : ''));
 
   if (!state.mealsMissing) {
     const p = state.mealPlan.find((x) => x.date === today);
