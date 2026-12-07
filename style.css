@@ -291,3 +291,4 @@ input[type=time], input[name=location] {
 .todo.is-done .check, .todo.mine-done .check { font-size: 16px; }
 .todo.mine-done .check { background: color-mix(in srgb, var(--c) 45%, white); }
 .who-hint { margin: -2px 0 0 4px; min-height: 1em; }
+.who-hint.error { color: var(--danger); font-weight: 700; }

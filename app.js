@@ -471,6 +471,13 @@ async function toggleTodo(id, li) {
   let patch;
   let msg = '';
 
+  // To-dos für bestimmte Personen dürfen nur diese abhaken
+  if (people.length && !people.includes(uid)) {
+    const list = names(people).replace(/, ([^,]*)$/, ' und $1');
+    toast(`Das ist die Aufgabe von ${list}.`, 3500);
+    return;
+  }
+
   if (t.done) {
     if (!(await confirmDialog(`„${t.title}“ wieder öffnen?`, '', 'Wieder öffnen'))) return;
     patch = { done: false, done_at: null, done_by: null, done_list: [] };
@@ -486,9 +493,8 @@ async function toggleTodo(id, li) {
     if (partial && !allDone) {
       question = `Deinen Teil von „${t.title}“ als erledigt markieren?`;
       hint = `Danach fehlt noch: ${names(people.filter((x) => !newList.includes(x)))}`;
-    } else if (multi && !people.includes(uid)) {
-      question = `„${t.title}“ für alle als erledigt markieren?`;
-      hint = `Zugewiesen an: ${names(people)}`;
+    } else if (!people.length) {
+      hint = 'Das To-do ist für alle und damit für alle erledigt.';
     }
     if (!(await confirmDialog(question, hint))) return;
 
@@ -553,6 +559,8 @@ function openSheet(todo) {
       <div class="people">
         ${people.map((p) => `<label class="person"><input type="checkbox" name="assignees" value="${p.id}" ${assigneesOf(t).includes(p.id) ? 'checked' : ''}>
           ${avatar(p, 'md')}<span>${esc(p.name)}</span></label>`).join('')}
+        <label class="person"><input type="checkbox" name="alle" ${!isNew && !assigneesOf(t).length ? 'checked' : ''}>
+          ${avatar(null, 'md')}<span>Alle</span></label>
       </div>
       <p class="muted small who-hint"></p>
 
@@ -605,13 +613,25 @@ function openSheet(todo) {
     }
   });
   const picked = () => [...form.querySelectorAll('input[name=assignees]:checked')].map((x) => x.value);
+  const alle = form.elements.alle;
   const updateWho = () => {
     const n = picked().length;
-    $('.who-hint', form).textContent = n === 0 ? 'Niemand ausgewählt: für alle, einer erledigt es.'
-      : n > 1 ? 'Mehrere ausgewählt: jeder hakt seinen Teil selbst ab.' : '';
+    const hint = $('.who-hint', form);
+    hint.classList.remove('error');
+    hint.textContent = alle.checked ? '🏠 Für alle: Einer hakt ab, dann ist es für alle erledigt.'
+      : n > 1 ? 'Jede ausgewählte Person hakt ihren Teil selbst ab.'
+      : n === 1 ? '' : 'Bitte „Alle“ oder Personen auswählen.';
     $('.rotate-switch', form).classList.toggle('hidden', form.elements.repeat.value === 'none' || n !== 1);
   };
-  form.querySelectorAll('input[name=assignees]').forEach((x) => x.addEventListener('change', updateWho));
+  // Entweder „Alle“ oder Personen
+  alle.addEventListener('change', () => {
+    if (alle.checked) form.querySelectorAll('input[name=assignees]').forEach((x) => { x.checked = false; });
+    updateWho();
+  });
+  form.querySelectorAll('input[name=assignees]').forEach((x) => x.addEventListener('change', () => {
+    if (x.checked) alle.checked = false;
+    updateWho();
+  }));
   form.elements.repeat.addEventListener('change', () => {
     $('.days', form).classList.toggle('hidden', form.elements.repeat.value !== 'days');
     updateWho();
@@ -622,7 +642,14 @@ function openSheet(todo) {
     const title = form.elements.title.value.trim();
     if (!title) { form.elements.title.focus(); form.elements.title.classList.add('invalid'); return; }
     const repeat = form.elements.repeat.value;
-    const assignees = picked();
+    const assignees = alle.checked ? [] : picked();
+    if (!alle.checked && !assignees.length) {
+      const hint = $('.who-hint', form);
+      hint.textContent = 'Bitte „Alle“ oder mindestens eine Person auswählen.';
+      hint.classList.add('error');
+      hint.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      return;
+    }
     const data = {
       title,
       note: form.elements.note.value.trim() || null,
@@ -698,7 +725,7 @@ function profileHTML() {
       </ul>
 
       <button class="ghost wide" id="p-logout">Abmelden</button>
-      <p class="muted small center">FamilienApp · Version 5</p>
+      <p class="muted small center">FamilienApp · Version 5.1</p>
     </div>`;
 }
 
